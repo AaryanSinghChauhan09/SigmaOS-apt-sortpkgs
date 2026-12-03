@@ -1,6 +1,6 @@
 //! SigmaOS-apt-sortpkgs — Debian Packages-file stanza sorter.
 //!
-//! Inspired by Debian's `apt-sortpkgs`: reads a `Packages`/`Sources`-style
+//! SigmaOS-native component's `apt-sortpkgs`: reads a `Packages`/`Sources`-style
 //! deb822 index (records separated by blank lines, `Key: value` fields,
 //! continuation lines start with a space) and emits the records sorted by
 //! package name then version. Sorting keeps indexes deterministic and makes
