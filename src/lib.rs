@@ -100,7 +100,9 @@ pub fn parse(input: &str) -> ComponentResult<Vec<Stanza>> {
         }
         if line.starts_with(' ') || line.starts_with('\t') {
             // Continuation: append to the previous field's value.
-            let key = last_key.as_ref().ok_or(ComponentError::OrphanContinuation)?;
+            let key = last_key
+                .as_ref()
+                .ok_or(ComponentError::OrphanContinuation)?;
             let add = line.trim();
             if let Some(slot) = cur.fields.iter_mut().find(|(k, _)| *k == *key) {
                 if !slot.1.is_empty() {
