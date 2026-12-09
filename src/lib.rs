@@ -213,7 +213,6 @@ fn verrevcmp(a: &str, b: &str) -> std::cmp::Ordering {
 
 /// Debian version comparison: `[epoch:]upstream[-revision]`.
 fn deb_version_cmp(a: &str, b: &str) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
     fn split_epoch(v: &str) -> (u64, &str) {
         match v.split_once(':') {
             Some((e, r)) => (e.parse().unwrap_or(0), r),
