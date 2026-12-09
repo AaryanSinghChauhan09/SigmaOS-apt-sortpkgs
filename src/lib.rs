@@ -125,14 +125,126 @@ pub fn parse(input: &str) -> ComponentResult<Vec<Stanza>> {
     Ok(stanzas)
 }
 
-/// Sort stanzas by (Package, Version). Stanzas without a `Package` field sort
-/// last; ties fall back to full field comparison for determinism.
+/// Order value for a non-digit, non-'~' byte per dpkg verrevcmp:
+/// letters keep their byte value; punctuation sorts after letters.
+fn char_order(c: u8) -> i32 {
+    if c.is_ascii_alphabetic() {
+        c as i32
+    } else {
+        c as i32 + 256
+    }
+}
+
+/// Compare two upstream/revision strings per deb-version(7), mirroring
+/// dpkg's verrevcmp: digit runs compare numerically, '~' sorts before
+/// everything including end-of-string, letters before punctuation.
+fn verrevcmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let (mut ai, mut bi) = (0usize, 0usize);
+    let (ab, bb) = (a.as_bytes(), b.as_bytes());
+    loop {
+        match (ai < ab.len(), bi < bb.len()) {
+            (false, false) => return Ordering::Equal,
+            // end-of-string sorts after '~' but before everything else
+            (false, true) => {
+                return if bb[bi] == b'~' {
+                    Ordering::Greater
+                } else {
+                    Ordering::Less
+                }
+            }
+            (true, false) => {
+                return if ab[ai] == b'~' {
+                    Ordering::Less
+                } else {
+                    Ordering::Greater
+                }
+            }
+            (true, true) => {}
+        }
+        let (ac, bc) = (ab[ai], bb[bi]);
+        match (ac.is_ascii_digit(), bc.is_ascii_digit()) {
+            (true, true) => {
+                let (as_, bs) = (ai, bi);
+                while ai < ab.len() && ab[ai].is_ascii_digit() {
+                    ai += 1;
+                }
+                while bi < bb.len() && bb[bi].is_ascii_digit() {
+                    bi += 1;
+                }
+                let at = a[as_..ai].trim_start_matches('0');
+                let bt = b[bs..bi].trim_start_matches('0');
+                match at.len().cmp(&bt.len()).then_with(|| at.cmp(bt)) {
+                    Ordering::Equal => {}
+                    ord => return ord,
+                }
+            }
+            (true, false) => {
+                // digits sort before non-digits except '~'
+                return if bc == b'~' {
+                    Ordering::Greater
+                } else {
+                    Ordering::Less
+                };
+            }
+            (false, true) => {
+                return if ac == b'~' {
+                    Ordering::Less
+                } else {
+                    Ordering::Greater
+                };
+            }
+            (false, false) => {
+                let ord = match (ac == b'~', bc == b'~') {
+                    (true, true) => Ordering::Equal,
+                    (true, false) => Ordering::Less,
+                    (false, true) => Ordering::Greater,
+                    (false, false) => char_order(ac).cmp(&char_order(bc)),
+                };
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+                ai += 1;
+                bi += 1;
+            }
+        }
+    }
+}
+
+/// Debian version comparison: `[epoch:]upstream[-revision]`.
+fn deb_version_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    fn split_epoch(v: &str) -> (u64, &str) {
+        match v.split_once(':') {
+            Some((e, r)) => (e.parse().unwrap_or(0), r),
+            None => (0, v),
+        }
+    }
+    fn split_rev(v: &str) -> (&str, &str) {
+        match v.rfind('-') {
+            Some(i) => (&v[..i], &v[i + 1..]),
+            None => (v, ""),
+        }
+    }
+    let (ea, ra) = split_epoch(a);
+    let (eb, rb) = split_epoch(b);
+    ea.cmp(&eb).then_with(|| {
+        let (ua, da) = split_rev(ra);
+        let (ub, db) = split_rev(rb);
+        verrevcmp(ua, ub).then_with(|| verrevcmp(da, db))
+    })
+}
+
+/// Sort stanzas by (Package, Debian Version). Stanzas without a
+/// `Package` field sort last; ties fall back to full field comparison
+/// for determinism. Versions compare per deb-version(7), not
+/// lexicographically ("1.10" > "1.9").
 pub fn sort_stanzas(stanzas: &mut [Stanza]) {
     stanzas.sort_by(|a, b| {
         let ka = a.package().unwrap_or("\u{10FFFF}");
         let kb = b.package().unwrap_or("\u{10FFFF}");
         ka.cmp(kb)
-            .then_with(|| a.version().unwrap_or("").cmp(b.version().unwrap_or("")))
+            .then_with(|| deb_version_cmp(a.version().unwrap_or(""), b.version().unwrap_or("")))
             .then_with(|| a.fields.cmp(&b.fields))
     });
 }
@@ -194,6 +306,21 @@ mod tests {
         let text = render(&s);
         let s2 = parse(&text).unwrap();
         assert_eq!(s, s2);
+    }
+
+    #[test]
+    fn versions_sort_debian_order() {
+        // Arrange — same package, versions that lexicographic sort gets wrong
+        let input = "Package: p\nVersion: 1.10\n\nPackage: p\nVersion: 1.9\n\nPackage: p\nVersion: 1.0~rc1\n";
+        // Act
+        let out = sort_packages(input).unwrap();
+        // Assert — Debian order: 1.0~rc1 < 1.9 < 1.10
+        let vers: Vec<&str> = out
+            .lines()
+            .filter(|l| l.starts_with("Version:"))
+            .map(|l| l[8..].trim())
+            .collect();
+        assert_eq!(vers, vec!["1.0~rc1", "1.9", "1.10"]);
     }
 
     #[test]
