@@ -11,6 +11,8 @@
 //! files (Dir::Etc::parts + Dir::Etc::main + APT_CONFIG), and apt's
 //! GlobalError message dump semantics.
 
+#![forbid(unsafe_code)]
+
 use std::io::Write;
 use std::path::Path;
 
@@ -19,6 +21,7 @@ use std::path::Path;
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[allow(dead_code)]
 enum MsgType {
     Debug = 0,
     Audit = 5,
@@ -42,7 +45,11 @@ struct Errors {
 
 impl Errors {
     fn new() -> Self {
-        Self { messages: Vec::new(), pending: false, stacks: Vec::new() }
+        Self {
+            messages: Vec::new(),
+            pending: false,
+            stacks: Vec::new(),
+        }
     }
     fn push(&mut self, ty: MsgType, text: String) {
         if ty == MsgType::Error || ty == MsgType::Fatal {
@@ -88,7 +95,11 @@ impl Errors {
 }
 
 fn errno_str(e: i32) -> String {
-    std::io::Error::from_raw_os_error(e).to_string()
+    let s = std::io::Error::from_raw_os_error(e).to_string();
+    match s.rsplit_once(" (os error ") {
+        Some((msg, _)) => msg.to_string(),
+        None => s,
+    }
 }
 
 fn print_msg(m: &Msg, color: bool, out_ver: i64) {
@@ -215,50 +226,7 @@ impl Config {
         Some(item)
     }
 
-    /// Mutable lookup with creation. Returns index path resolved lazily;
-    /// we navigate with a recursive helper to satisfy the borrow checker.
-    fn lookup_mut(&mut self, name: &str, create: bool) -> Option<*mut CItem> {
-        if name.is_empty() {
-            return None;
-        }
-        let segs = lookup_segments(name);
-        fn descend<'a>(item: &'a mut CItem, name: &str, segs: &[(usize, usize)], idx: usize, create: bool) -> Option<&'a mut CItem> {
-            if idx == segs.len() {
-                return Some(item);
-            }
-            let (s, e) = segs[idx];
-            let tag = &name[s..e];
-            if e == s {
-                // empty tag: use last child (create appends if none)
-                if item.children.is_empty() {
-                    if !create {
-                        return None;
-                    }
-                    item.children.push(CItem::default());
-                }
-                let last = item.children.len() - 1;
-                return descend(&mut item.children[last], name, segs, idx + 1, create);
-            }
-            let pos = item.children.iter().position(|c| child_matches(c, tag));
-            match pos {
-                Some(p) => descend(&mut item.children[p], name, segs, idx + 1, create),
-                None => {
-                    if !create {
-                        return None;
-                    }
-                    item.children.push(CItem { tag: tag.to_string(), value: String::new(), children: Vec::new() });
-                    let last = item.children.len() - 1;
-                    descend(&mut item.children[last], name, segs, idx + 1, create)
-                }
-            }
-        }
-        descend(&mut self.root, name, &segs, 0, create).map(|r| r as *mut CItem)
-    }
-
     fn item_mut(&mut self, name: &str) -> Option<&mut CItem> {
-        // Safe wrapper: lookup_mut returns a pointer into self; we re-borrow.
-        // Since callers use it immediately and sequentially this is fine,
-        // but to stay unsafe-free we implement via index path instead.
         let segs = lookup_segments(name);
         let mut item = &mut self.root;
         for &(s, e) in &segs {
@@ -267,14 +235,11 @@ impl Config {
                 if item.children.is_empty() {
                     return None;
                 }
-                item = item.children.last_mut().unwrap();
+                item = item.children.last_mut()?;
                 continue;
             }
-            let pos = item.children.iter().position(|c| child_matches(c, tag));
-            match pos {
-                Some(p) => item = &mut item.children[p],
-                None => return None,
-            }
+            let p = item.children.iter().position(|c| child_matches(c, tag))?;
+            item = &mut item.children[p];
         }
         Some(item)
     }
@@ -313,7 +278,14 @@ impl Config {
     }
     fn set_inner(&mut self, name: &str, value: &str, overwrite: bool) {
         let segs = lookup_segments(name);
-        fn descend<'a>(item: &'a mut CItem, name: &str, segs: &[(usize, usize)], idx: usize, value: &str, overwrite: bool) -> bool {
+        fn descend(
+            item: &mut CItem,
+            name: &str,
+            segs: &[(usize, usize)],
+            idx: usize,
+            value: &str,
+            overwrite: bool,
+        ) -> bool {
             if idx == segs.len() {
                 if overwrite || item.value.is_empty() {
                     item.value = value.to_string();
@@ -327,15 +299,33 @@ impl Config {
                     item.children.push(CItem::default());
                 }
                 let last = item.children.len() - 1;
-                return descend(&mut item.children[last], name, segs, idx + 1, value, overwrite);
+                return descend(
+                    &mut item.children[last],
+                    name,
+                    segs,
+                    idx + 1,
+                    value,
+                    overwrite,
+                );
             }
             let pos = item.children.iter().position(|c| child_matches(c, tag));
             match pos {
                 Some(p) => descend(&mut item.children[p], name, segs, idx + 1, value, overwrite),
                 None => {
-                    item.children.push(CItem { tag: tag.to_string(), value: String::new(), children: Vec::new() });
+                    item.children.push(CItem {
+                        tag: tag.to_string(),
+                        value: String::new(),
+                        children: Vec::new(),
+                    });
                     let last = item.children.len() - 1;
-                    descend(&mut item.children[last], name, segs, idx + 1, value, overwrite)
+                    descend(
+                        &mut item.children[last],
+                        name,
+                        segs,
+                        idx + 1,
+                        value,
+                        overwrite,
+                    )
                 }
             }
         }
@@ -358,7 +348,10 @@ impl Config {
     /// FindFile — compose value with ancestor values, RootDir prefix,
     /// flNormalize.
     fn find_file(&self, name: &str, default: &str) -> String {
-        let mut result = self.lookup("RootDir").map(|i| i.value.clone()).unwrap_or_default();
+        let mut result = self
+            .lookup("RootDir")
+            .map(|i| i.value.clone())
+            .unwrap_or_default();
         if !result.is_empty() && !result.ends_with('/') {
             result.push('/');
         }
@@ -382,7 +375,7 @@ impl Config {
                         break;
                     }
                     if !pv.ends_with('/') {
-                        val.insert_str(0, "/");
+                        val.insert(0, '/');
                     }
                     val.insert_str(0, pv);
                 }
@@ -453,17 +446,6 @@ impl Config {
         }
         let mut pairs: Vec<(String, String)> = Vec::new();
         if let Some(old) = self.lookup(old_root) {
-            fn collect(item: &CItem, base: &mut Vec<String>, out: &mut Vec<(String, String)>) {
-                for child in &item.children {
-                    base.push(child.tag.clone());
-                    collect(child, base, out);
-                    base.pop();
-                }
-                if !item.children.is_empty() {
-                    // interior node: C++ also Sets its (usually empty) value
-                    // via FullTag — include it for fidelity
-                }
-            }
             // C++ MoveSubTree visits every node in DFS and Sets
             // NewRoot+FullTag -> Value for each (including non-leaf).
             fn collect_all(item: &CItem, base: &mut Vec<String>, out: &mut Vec<(String, String)>) {
@@ -474,7 +456,6 @@ impl Config {
                     base.pop();
                 }
             }
-            let _ = collect;
             let mut base = Vec::new();
             // skip the root item itself; children carry the path
             for child in &old.children {
@@ -498,7 +479,11 @@ impl Config {
     /// Tree(Name) -> children (tag, value) pairs.
     fn tree_children(&self, name: &str) -> Vec<(String, String)> {
         match self.lookup(name) {
-            Some(it) => it.children.iter().map(|c| (c.tag.clone(), c.value.clone())).collect(),
+            Some(it) => it
+                .children
+                .iter()
+                .map(|c| (c.tag.clone(), c.value.clone()))
+                .collect(),
             None => Vec::new(),
         }
     }
@@ -718,17 +703,13 @@ fn parse_quote_word(s: &str) -> Option<(String, usize)> {
     let mut i = c;
     while i < b.len() && !is_space(b[i]) {
         if b[i] == b'"' {
-            match s[i + 1..].find('"') {
-                Some(off) => i += off + 2,
-                None => return None,
-            }
+            let off = s[i + 1..].find('"')?;
+            i += off + 2;
             continue;
         }
         if b[i] == b'[' {
-            match s[i + 1..].find(']') {
-                Some(off) => i += off + 2,
-                None => return None,
-            }
+            let off = s[i + 1..].find(']')?;
+            i += off + 2;
             continue;
         }
         i += 1;
@@ -738,7 +719,11 @@ fn parse_quote_word(s: &str) -> Option<(String, usize)> {
     let mut res = String::new();
     let mut k = 0usize;
     while k < wb.len() {
-        if wb[k] == b'%' && k + 2 < wb.len() && wb[k + 1].is_ascii_hexdigit() && wb[k + 2].is_ascii_hexdigit() {
+        if wb[k] == b'%'
+            && k + 2 < wb.len()
+            && wb[k + 1].is_ascii_hexdigit()
+            && wb[k + 2].is_ascii_hexdigit()
+        {
             let hex = std::str::from_utf8(&wb[k + 1..k + 3]).ok()?;
             let v = i64::from_str_radix(hex, 16).ok()? as u8;
             res.push(v as char);
@@ -825,7 +810,12 @@ impl<'a> ConfigParser<'a> {
             }
             Err(e) => {
                 let eno = e.raw_os_error().unwrap_or(0);
-                self.errors.errno_msg(MsgType::Warning, "open", format!("Unable to read {}", fname), eno);
+                self.errors.errno_msg(
+                    MsgType::Warning,
+                    "open",
+                    format!("Unable to read {}", fname),
+                    eno,
+                );
                 return false;
             }
         };
@@ -955,7 +945,10 @@ impl<'a> ConfigParser<'a> {
                     seg_start = i + 1;
 
                     if term == '{' && line_buffer.is_empty() {
-                        self.errors.error(format!("Syntax error {}:{}: Block starts with no name.", self.fname, cur_line));
+                        self.errors.error(format!(
+                            "Syntax error {}:{}: Block starts with no name.",
+                            self.fname, cur_line
+                        ));
                         return false;
                     }
                     if line_buffer.is_empty() {
@@ -973,7 +966,10 @@ impl<'a> ConfigParser<'a> {
                     let (mut tag, used) = match parse_quote_word(&lb) {
                         Some(x) => x,
                         None => {
-                            self.errors.error(format!("Syntax error {}:{}: Malformed tag", self.fname, cur_line));
+                            self.errors.error(format!(
+                                "Syntax error {}:{}: Malformed tag",
+                                self.fname, cur_line
+                            ));
                             return false;
                         }
                     };
@@ -995,12 +991,19 @@ impl<'a> ConfigParser<'a> {
                         no_word = true;
                     }
                     let _ = word_from_tag;
-                    if lb[consumed..].trim().len() != 0 || lb[consumed..].chars().any(|c| c != ' ' && !is_space(c as u8)) {
+                    if !lb[consumed..].trim().is_empty()
+                        || lb[consumed..]
+                            .chars()
+                            .any(|c| c != ' ' && !is_space(c as u8))
+                    {
                         // strlen(Pos) != 0 — Pos is a char*; strlen counts
                         // to NUL i.e. end of string. Our `consumed` tracks
                         // bytes; remaining must be empty.
                         if !lb[consumed..].is_empty() {
-                            self.errors.error(format!("Syntax error {}:{}: Extra junk after value", self.fname, cur_line));
+                            self.errors.error(format!(
+                                "Syntax error {}:{}: Extra junk after value",
+                                self.fname, cur_line
+                            ));
                             return false;
                         }
                     }
@@ -1024,8 +1027,16 @@ impl<'a> ConfigParser<'a> {
                         tag.clear();
                         // NoWord -> nothing set; else Set(Item, Word)
                         if !no_word {
-                            let item = if parent_tag.is_empty() { tag.clone() } else { format!("{}::{}", parent_tag, tag) };
-                            let item = if term == '{' && tag.is_empty() { parent_tag.clone() } else { item };
+                            let item = if parent_tag.is_empty() {
+                                tag.clone()
+                            } else {
+                                format!("{}::{}", parent_tag, tag)
+                            };
+                            let item = if term == '{' && tag.is_empty() {
+                                parent_tag.clone()
+                            } else {
+                                item
+                            };
                             self.config.set(&item, &word);
                         }
                     } else {
@@ -1048,7 +1059,10 @@ impl<'a> ConfigParser<'a> {
                                 self.config.clear(&word);
                             } else if directive == "include" {
                                 if depth > 10 {
-                                    self.errors.error(format!("Syntax error {}:{}: Too many nested includes", self.fname, cur_line));
+                                    self.errors.error(format!(
+                                        "Syntax error {}:{}: Too many nested includes",
+                                        self.fname, cur_line
+                                    ));
                                     return false;
                                 }
                                 let ok = if word.ends_with('/') {
@@ -1057,13 +1071,19 @@ impl<'a> ConfigParser<'a> {
                                     self.read_config_file(&word, as_sectional, depth + 1)
                                 };
                                 if !ok {
-                                    self.errors.error(format!("Syntax error {}:{}: Included from here", self.fname, cur_line));
+                                    self.errors.error(format!(
+                                        "Syntax error {}:{}: Included from here",
+                                        self.fname, cur_line
+                                    ));
                                     return false;
                                 }
                             } else if directive == "x-apt-configure-index" {
                                 // LoadConfigurationIndex — ignore (not observable)
                             } else {
-                                self.errors.error(format!("Syntax error {}:{}: Unsupported directive '{}'", self.fname, cur_line, directive));
+                                self.errors.error(format!(
+                                    "Syntax error {}:{}: Unsupported directive '{}'",
+                                    self.fname, cur_line, directive
+                                ));
                                 return false;
                             }
                         } else if tag.is_empty() && !no_word && word == "#clear" {
@@ -1097,7 +1117,10 @@ impl<'a> ConfigParser<'a> {
         }
 
         if !line_buffer.is_empty() {
-            self.errors.error(format!("Syntax error {}:{}: Extra junk at end of file", self.fname, cur_line));
+            self.errors.error(format!(
+                "Syntax error {}:{}: Extra junk at end of file",
+                self.fname, cur_line
+            ));
             return false;
         }
         true
@@ -1134,7 +1157,10 @@ fn get_list_of_files_in_dir(dir: &str, errors: &mut Errors, _config: &Config) ->
     let mut list = Vec::new();
     let path = Path::new(dir);
     if !path.is_dir() {
-        errors.error(format!("List of files can't be created as '{}' is not a directory", dir));
+        errors.error(format!(
+            "List of files can't be created as '{}' is not a directory",
+            dir
+        ));
         return list;
     }
     let rd = match std::fs::read_dir(dir) {
@@ -1142,9 +1168,19 @@ fn get_list_of_files_in_dir(dir: &str, errors: &mut Errors, _config: &Config) ->
         Err(e) => {
             let eno = e.raw_os_error().unwrap_or(0);
             if eno == 13 {
-                errors.errno_msg(MsgType::Warning, "opendir", format!("Unable to read {}", dir), eno);
+                errors.errno_msg(
+                    MsgType::Warning,
+                    "opendir",
+                    format!("Unable to read {}", dir),
+                    eno,
+                );
             } else {
-                errors.errno_msg(MsgType::Error, "opendir", format!("Unable to read {}", dir), eno);
+                errors.errno_msg(
+                    MsgType::Error,
+                    "opendir",
+                    format!("Unable to read {}", dir),
+                    eno,
+                );
             }
             return list;
         }
@@ -1159,13 +1195,17 @@ fn get_list_of_files_in_dir(dir: &str, errors: &mut Errors, _config: &Config) ->
         let full = fl_combine(dir, &name);
         let ft = ent.file_type().ok();
         let is_reg = ft.map(|t| t.is_file()).unwrap_or_else(|| {
-            std::fs::metadata(&full).map(|m| m.is_file()).unwrap_or(false)
+            std::fs::metadata(&full)
+                .map(|m| m.is_file())
+                .unwrap_or(false)
         });
         if !is_reg {
             // non-regular: skip dirs silently when ext mismatch; notice
             // for other non-regular files not matching Ignore-Files-Silently
             let is_dir = ft.map(|t| t.is_dir()).unwrap_or_else(|| {
-                std::fs::metadata(&full).map(|m| m.is_dir()).unwrap_or(false)
+                std::fs::metadata(&full)
+                    .map(|m| m.is_dir())
+                    .unwrap_or(false)
             });
             let ext = fl_extension(&name);
             let has_ext = !(ext.is_empty() || ext == name);
@@ -1183,7 +1223,10 @@ fn get_list_of_files_in_dir(dir: &str, errors: &mut Errors, _config: &Config) ->
                 || name.ends_with(".orig")
                 || name.ends_with(".distUpgrade");
             if !ignored {
-                errors.notice(format!("Ignoring '{}' in directory '{}' as it is not a regular file", name, dir));
+                errors.notice(format!(
+                    "Ignoring '{}' in directory '{}' as it is not a regular file",
+                    name, dir
+                ));
             }
             continue;
         }
@@ -1200,7 +1243,10 @@ fn get_list_of_files_in_dir(dir: &str, errors: &mut Errors, _config: &Config) ->
                 || name.ends_with(".orig")
                 || name.ends_with(".distUpgrade");
             if !ignored {
-                errors.notice(format!("Ignoring file '{}' in directory '{}' as it has an invalid filename extension", name, dir));
+                errors.notice(format!(
+                    "Ignoring file '{}' in directory '{}' as it has an invalid filename extension",
+                    name, dir
+                ));
             }
             continue;
         }
@@ -1210,7 +1256,13 @@ fn get_list_of_files_in_dir(dir: &str, errors: &mut Errors, _config: &Config) ->
         // bad-char check (run-parts style): alpha/digit/_/-/: and '.' allowed
         let mut bad = false;
         for &c in name.as_bytes() {
-            if !(c.is_ascii_alphabetic() || c.is_ascii_digit() || c == b'_' || c == b'-' || c == b':' || c == b'.') {
+            if !(c.is_ascii_alphabetic()
+                || c.is_ascii_digit()
+                || c == b'_'
+                || c == b'-'
+                || c == b':'
+                || c == b'.')
+            {
                 bad = true;
                 break;
             }
@@ -1230,6 +1282,7 @@ fn get_list_of_files_in_dir(dir: &str, errors: &mut Errors, _config: &Config) ->
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, PartialEq)]
+#[allow(dead_code)]
 enum ArgKind {
     Flag,
     HasArg,
@@ -1249,17 +1302,70 @@ struct Arg {
 fn command_args(cmd_is_help: bool) -> Vec<Arg> {
     let mut v = Vec::new();
     if !cmd_is_help {
-        v.push(Arg { short: b's', long: Some("source"), conf_name: Some("APT::SortPkgs::Source"), kind: ArgKind::Flag, inv_boolean: false });
+        v.push(Arg {
+            short: b's',
+            long: Some("source"),
+            conf_name: Some("APT::SortPkgs::Source"),
+            kind: ArgKind::Flag,
+            inv_boolean: false,
+        });
     }
-    v.push(Arg { short: b'h', long: Some("help"), conf_name: Some("help"), kind: ArgKind::Flag, inv_boolean: false });
-    v.push(Arg { short: b'v', long: Some("version"), conf_name: Some("version"), kind: ArgKind::Flag, inv_boolean: false });
-    v.push(Arg { short: 0, long: Some("color"), conf_name: Some("APT::Color"), kind: ArgKind::Flag, inv_boolean: false });
-    v.push(Arg { short: b'q', long: Some("quiet"), conf_name: Some("quiet"), kind: ArgKind::IntLevel, inv_boolean: false });
-    v.push(Arg { short: 0, long: Some("audit"), conf_name: Some("APT::Audit"), kind: ArgKind::Flag, inv_boolean: false });
-    v.push(Arg { short: b'q', long: Some("silent"), conf_name: Some("quiet"), kind: ArgKind::IntLevel, inv_boolean: false });
-    v.push(Arg { short: b'c', long: Some("config-file"), conf_name: None, kind: ArgKind::ConfigFile, inv_boolean: false });
-    v.push(Arg { short: b'o', long: Some("option"), conf_name: None, kind: ArgKind::ArbItem, inv_boolean: false });
-    v.push(Arg { short: 0, long: Some("cli-version"), conf_name: Some("APT::Version"), kind: ArgKind::HasArg, inv_boolean: false });
+    v.push(Arg {
+        short: b'h',
+        long: Some("help"),
+        conf_name: Some("help"),
+        kind: ArgKind::Flag,
+        inv_boolean: false,
+    });
+    v.push(Arg {
+        short: b'v',
+        long: Some("version"),
+        conf_name: Some("version"),
+        kind: ArgKind::Flag,
+        inv_boolean: false,
+    });
+    v.push(Arg {
+        short: 0,
+        long: Some("color"),
+        conf_name: Some("APT::Color"),
+        kind: ArgKind::Flag,
+        inv_boolean: false,
+    });
+    v.push(Arg {
+        short: b'q',
+        long: Some("quiet"),
+        conf_name: Some("quiet"),
+        kind: ArgKind::IntLevel,
+        inv_boolean: false,
+    });
+    v.push(Arg {
+        short: 0,
+        long: Some("audit"),
+        conf_name: Some("APT::Audit"),
+        kind: ArgKind::Flag,
+        inv_boolean: false,
+    });
+    v.push(Arg {
+        short: b'q',
+        long: Some("silent"),
+        conf_name: Some("quiet"),
+        kind: ArgKind::IntLevel,
+        inv_boolean: false,
+    });
+    v.push(Arg {
+        short: b'c',
+        long: Some("config-file"),
+        conf_name: None,
+        kind: ArgKind::ConfigFile,
+        inv_boolean: false,
+    });
+    v.push(Arg {
+        short: b'o',
+        long: Some("option"),
+        conf_name: None,
+        kind: ArgKind::ArbItem,
+        inv_boolean: false,
+    });
     v
 }
 
@@ -1295,7 +1401,11 @@ fn handle_opt_apply(
                 }
             };
             if a.kind == ArgKind::ConfigFile {
-                let mut p = ConfigParser { config, errors, fname: fname_for_c.to_string() };
+                let mut p = ConfigParser {
+                    config,
+                    errors,
+                    fname: fname_for_c.to_string(),
+                };
                 if !p.read_config_file(&arg_str, false, 0) {
                     return Err(());
                 }
@@ -1303,7 +1413,10 @@ fn handle_opt_apply(
                 match arg_str.find('=') {
                     Some(j) => config.set(&arg_str[..j], &arg_str[j + 1..]),
                     None => {
-                        errors.error(format!("Option {}: Configuration item specification must have an =<val>.", argv[*i]));
+                        errors.error(format!(
+                            "Option {}: Configuration item specification must have an =<val>.",
+                            arg_str
+                        ));
                         return Err(());
                     }
                 }
@@ -1323,7 +1436,10 @@ fn handle_opt_apply(
                     return Ok(true);
                 }
                 if certain_arg {
-                    errors.error(format!("Option {} requires an integer argument, not '{}'", argv[*i], arg_str));
+                    errors.error(format!(
+                        "Option {} requires an integer argument, not '{}'",
+                        argv[*i], arg_str
+                    ));
                     return Err(());
                 }
             }
@@ -1369,7 +1485,10 @@ fn handle_opt_apply(
                     }
                     None => {
                         if certain_arg {
-                            errors.error(format!("Sense {} is not understood, try true or false.", arg_str));
+                            errors.error(format!(
+                                "Sense {} is not understood, try true or false.",
+                                arg_str
+                            ));
                             return Err(());
                         }
                         argument = None;
@@ -1390,7 +1509,12 @@ fn handle_opt_apply(
     }
 }
 
-fn cmdl_parse(args: &[Arg], argv: &[String], config: &mut Config, errors: &mut Errors) -> ParseOutcome {
+fn cmdl_parse(
+    args: &[Arg],
+    argv: &[String],
+    config: &mut Config,
+    errors: &mut Errors,
+) -> ParseOutcome {
     let argc = argv.len();
     let mut files: Vec<String> = Vec::new();
     let mut i = 1usize;
@@ -1423,7 +1547,10 @@ fn cmdl_parse(args: &[Arg], argv: &[String], config: &mut Config, errors: &mut E
                     Some(p) => p,
                     None => {
                         errors.error(format!("Command line option '{}' [from {}] is not understood in combination with the other options.", ch as char, opt));
-                        return ParseOutcome { files, failed: true };
+                        return ParseOutcome {
+                            files,
+                            failed: true,
+                        };
                     }
                 };
                 let a = &args[aidx];
@@ -1445,13 +1572,30 @@ fn cmdl_parse(args: &[Arg], argv: &[String], config: &mut Config, errors: &mut E
                 }
                 // handle_opt_apply returns true when C++ did
                 // `Opt += strlen(Opt)` — the rest of the cluster is gone.
-                match handle_opt_apply(&mut i, argc, argv, argument, certain_arg, inc_i, a, false, config, errors, "") {
+                match handle_opt_apply(
+                    &mut i,
+                    argc,
+                    argv,
+                    argument,
+                    certain_arg,
+                    inc_i,
+                    a,
+                    false,
+                    config,
+                    errors,
+                    "",
+                ) {
                     Ok(ate) => {
                         if ate {
                             oi = rb.len();
                         }
                     }
-                    Err(()) => return ParseOutcome { files, failed: true },
+                    Err(()) => {
+                        return ParseOutcome {
+                            files,
+                            failed: true,
+                        }
+                    }
                 }
                 let _ = consumed_i;
                 if oi < rb.len() {
@@ -1501,21 +1645,33 @@ fn cmdl_parse(args: &[Arg], argv: &[String], config: &mut Config, errors: &mut E
                 }
                 if aidx.is_none() && sub.len() != 1 {
                     errors.error(format!("Command line option {} is not understood in combination with the other options", opt));
-                    return ParseOutcome { files, failed: true };
+                    return ParseOutcome {
+                        files,
+                        failed: true,
+                    };
                 }
                 if aidx.is_none() {
                     errors.error(format!("Command line option {} is not understood in combination with the other options", opt));
-                    return ParseOutcome { files, failed: true };
+                    return ParseOutcome {
+                        files,
+                        failed: true,
+                    };
                 }
                 let arg = &args[aidx.unwrap()];
                 if arg.kind != ArgKind::Flag {
                     errors.error(format!("Command line option {} is not boolean", opt));
-                    return ParseOutcome { files, failed: true };
+                    return ParseOutcome {
+                        files,
+                        failed: true,
+                    };
                 }
                 preceed = true;
             } else {
                 errors.error(format!("Command line option {} is not understood in combination with the other options", opt));
-                return ParseOutcome { files, failed: true };
+                return ParseOutcome {
+                    files,
+                    failed: true,
+                };
             }
         }
         let a = &args[aidx.unwrap()];
@@ -1533,9 +1689,26 @@ fn cmdl_parse(args: &[Arg], argv: &[String], config: &mut Config, errors: &mut E
                 argument = Some(argv[i + 1].clone());
             }
         }
-        match handle_opt_apply(&mut i, argc, argv, argument, certain_arg, inc_i, a, preceed, config, errors, "") {
+        match handle_opt_apply(
+            &mut i,
+            argc,
+            argv,
+            argument,
+            certain_arg,
+            inc_i,
+            a,
+            preceed,
+            config,
+            errors,
+            "",
+        ) {
             Ok(_) => {}
-            Err(()) => return ParseOutcome { files, failed: true },
+            Err(()) => {
+                return ParseOutcome {
+                    files,
+                    failed: true,
+                }
+            }
         }
         // C++ advances I by 1 (the option token) plus whatever IncI the
         // handler already applied for a consumed next-argv.
@@ -1545,7 +1718,10 @@ fn cmdl_parse(args: &[Arg], argv: &[String], config: &mut Config, errors: &mut E
         files.push(argv[i].clone());
         i += 1;
     }
-    ParseOutcome { files, failed: false }
+    ParseOutcome {
+        files,
+        failed: false,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1651,7 +1827,10 @@ fn scan_section(buf: &[u8], start: usize) -> Option<Section> {
                 tags.push(t);
             }
             // find colon
-            let colon = buf[stop..end].iter().position(|&c| c == b':').map(|p| stop + p)?;
+            let colon = buf[stop..end]
+                .iter()
+                .position(|&c| c == b':')
+                .map(|p| stop + p)?;
             // EndTag
             let mut endtag = colon;
             if endtag > stop {
@@ -1683,7 +1862,10 @@ fn scan_section(buf: &[u8], start: usize) -> Option<Section> {
             stop = v;
         }
         // memchr '\n'
-        let nl = buf[stop..end].iter().position(|&c| c == b'\n').map(|p| stop + p)?;
+        let nl = buf[stop..end]
+            .iter()
+            .position(|&c| c == b'\n')
+            .map(|p| stop + p)?;
         stop = nl;
         // \r skip
         while stop + 1 < end && buf[stop + 1] == b'\r' {
@@ -1751,9 +1933,7 @@ fn pad_eof(buf: &[u8]) -> Vec<u8> {
         return buf.to_vec();
     }
     let mut out = buf.to_vec();
-    for _ in 0..(2 - line_count) {
-        out.push(b'\n');
-    }
+    out.extend(std::iter::repeat_n(b'\n', 2 - line_count));
     out
 }
 
@@ -1793,7 +1973,12 @@ fn do_it(path: &str, source_mode: bool, errors: &mut Errors) -> Result<Vec<u8>, 
         }
         Err(e) => {
             let eno = e.raw_os_error().unwrap_or(0);
-            errors.errno_msg(MsgType::Error, "open", format!("Could not open file {}", path), eno);
+            errors.errno_msg(
+                MsgType::Error,
+                "open",
+                format!("Could not open file {}", path),
+                eno,
+            );
             return Err(());
         }
     };
@@ -1818,7 +2003,13 @@ fn do_it(path: &str, source_mode: bool, errors: &mut Errors) -> Result<Vec<u8>, 
                 let rec_offset = offset;
                 offset += sec.stop_pre_trim - sec.base;
                 pos = sec.stop_pre_trim;
-                list.push(Record { name, ver, arch, offset: rec_offset, length });
+                list.push(Record {
+                    name,
+                    ver,
+                    arch,
+                    offset: rec_offset,
+                    length,
+                });
             }
             None => {
                 let remaining = buf.len() - pos;
@@ -1838,7 +2029,11 @@ fn do_it(path: &str, source_mode: bool, errors: &mut Errors) -> Result<Vec<u8>, 
             .then_with(|| string_case_cmp(a.arch.as_bytes(), b.arch.as_bytes()).cmp(&0))
     });
 
-    let order: &[&str] = if source_mode { TF_REWRITE_SOURCE_ORDER } else { TF_REWRITE_PACKAGE_ORDER };
+    let order: &[&str] = if source_mode {
+        TF_REWRITE_SOURCE_ORDER
+    } else {
+        TF_REWRITE_PACKAGE_ORDER
+    };
 
     let mut out: Vec<u8> = Vec::new();
     for rec in &list {
@@ -1864,7 +2059,13 @@ fn do_it(path: &str, source_mode: bool, errors: &mut Errors) -> Result<Vec<u8>, 
 
 fn write_tag(out: &mut Vec<u8>, tag: &str, value: &str) {
     out.extend_from_slice(tag.as_bytes());
-    if value.is_empty() || value.as_bytes().first().map(|&c| is_space_ascii(c)).unwrap_or(false) {
+    if value.is_empty()
+        || value
+            .as_bytes()
+            .first()
+            .map(|&c| is_space_ascii(c))
+            .unwrap_or(false)
+    {
         out.push(b':');
     } else {
         out.extend_from_slice(b": ");
@@ -1884,7 +2085,11 @@ fn write_section(sec: &Section, order: &[&str], out: &mut Vec<u8>) {
         let flen = t.end_tag - t.start_tag;
         let mut ordered = false;
         for name in order {
-            if name.len() == flen && name.as_bytes().eq_ignore_ascii_case(&sec.buf[t.start_tag..t.end_tag]) {
+            if name.len() == flen
+                && name
+                    .as_bytes()
+                    .eq_ignore_ascii_case(&sec.buf[t.start_tag..t.end_tag])
+            {
                 ordered = true;
                 break;
             }
@@ -1899,25 +2104,102 @@ fn write_section(sec: &Section, order: &[&str], out: &mut Vec<u8>) {
 }
 
 static TF_REWRITE_PACKAGE_ORDER: &[&str] = &[
-    "Package", "Package-Type", "Architecture", "Architecture-Variant", "Subarchitecture",
-    "Version", "Kernel-Version", "Built-Using", "Static-Built-Using", "Built-For-Profiles",
-    "Auto-Built-Package", "Multi-Arch", "Status", "Priority", "Build-Essential", "Protected",
-    "Important", "Essential", "Installer-Menu-Item", "Section", "Source", "Origin",
-    "Phased-Update-Percentage", "Maintainer", "Original-Maintainer", "Bugs", "Config-Version",
-    "Conffiles", "Triggers-Awaited", "Triggers-Pending", "Installed-Size", "Provides",
-    "Pre-Depends", "Depends", "Recommends", "Suggests", "Conflicts", "Breaks", "Replaces",
-    "Enhances", "Filename", "MSDOS-Filename", "Size", "MD5sum", "SHA1", "SHA256", "SHA512",
-    "Homepage", "Description", "Description-md5", "Tag", "Task",
+    "Package",
+    "Package-Type",
+    "Architecture",
+    "Architecture-Variant",
+    "Subarchitecture",
+    "Version",
+    "Kernel-Version",
+    "Built-Using",
+    "Static-Built-Using",
+    "Built-For-Profiles",
+    "Auto-Built-Package",
+    "Multi-Arch",
+    "Status",
+    "Priority",
+    "Build-Essential",
+    "Protected",
+    "Important",
+    "Essential",
+    "Installer-Menu-Item",
+    "Section",
+    "Source",
+    "Origin",
+    "Phased-Update-Percentage",
+    "Maintainer",
+    "Original-Maintainer",
+    "Bugs",
+    "Config-Version",
+    "Conffiles",
+    "Triggers-Awaited",
+    "Triggers-Pending",
+    "Installed-Size",
+    "Provides",
+    "Pre-Depends",
+    "Depends",
+    "Recommends",
+    "Suggests",
+    "Conflicts",
+    "Breaks",
+    "Replaces",
+    "Enhances",
+    "Filename",
+    "MSDOS-Filename",
+    "Size",
+    "MD5sum",
+    "SHA1",
+    "SHA256",
+    "SHA512",
+    "Homepage",
+    "Description",
+    "Description-md5",
+    "Tag",
+    "Task",
 ];
 
 static TF_REWRITE_SOURCE_ORDER: &[&str] = &[
-    "Package", "Source", "Format", "Binary", "Architecture", "Architecture-Variant", "Version",
-    "Priority", "Section", "Origin", "Maintainer", "Original-Maintainer", "Uploaders",
-    "Dm-Upload-Allowed", "Standards-Version", "Build-Depends", "Build-Depends-Arch",
-    "Build-Depends-Indep", "Build-Conflicts", "Build-Conflicts-Arch", "Build-Conflicts-Indep",
-    "Testsuite", "Testsuite-Triggers", "Homepage", "Description", "Vcs-Browser", "Vcs-Browse",
-    "Vcs-Arch", "Vcs-Bzr", "Vcs-Cvs", "Vcs-Darcs", "Vcs-Git", "Vcs-Hg", "Vcs-Mtn", "Vcs-Svn",
-    "Directory", "Package-List", "Files", "Checksums-Md5", "Checksums-Sha1", "Checksums-Sha256",
+    "Package",
+    "Source",
+    "Format",
+    "Binary",
+    "Architecture",
+    "Architecture-Variant",
+    "Version",
+    "Priority",
+    "Section",
+    "Origin",
+    "Maintainer",
+    "Original-Maintainer",
+    "Uploaders",
+    "Dm-Upload-Allowed",
+    "Standards-Version",
+    "Build-Depends",
+    "Build-Depends-Arch",
+    "Build-Depends-Indep",
+    "Build-Conflicts",
+    "Build-Conflicts-Arch",
+    "Build-Conflicts-Indep",
+    "Testsuite",
+    "Testsuite-Triggers",
+    "Homepage",
+    "Description",
+    "Vcs-Browser",
+    "Vcs-Browse",
+    "Vcs-Arch",
+    "Vcs-Bzr",
+    "Vcs-Cvs",
+    "Vcs-Darcs",
+    "Vcs-Git",
+    "Vcs-Hg",
+    "Vcs-Mtn",
+    "Vcs-Svn",
+    "Directory",
+    "Package-List",
+    "Files",
+    "Checksums-Md5",
+    "Checksums-Sha1",
+    "Checksums-Sha256",
     "Checksums-Sha512",
 ];
 
@@ -1943,7 +2225,7 @@ Package and version choices can be expressed via apt_preferences(5).\n\
 Security details are available in apt-secure(8).\n";
 
 fn show_common_help(config: &Config) {
-    print!("{} {} ({})\n", PACKAGE, PACKAGE_VERSION, COMMON_ARCH);
+    println!("{} {} ({})", PACKAGE, PACKAGE_VERSION, COMMON_ARCH);
     if config.find_b("version", false) {
         return;
     }
@@ -1987,28 +2269,56 @@ fn pkg_init_config(config: &mut Config, errors: &mut Errors) -> bool {
     if let Ok(cfg) = std::env::var("APT_CONFIG") {
         if !cfg.is_empty() {
             if real_file_exists(&cfg) {
-                let mut p = ConfigParser { config, errors, fname: cfg.clone() };
+                let mut p = ConfigParser {
+                    config,
+                    errors,
+                    fname: cfg.clone(),
+                };
                 p.read_config_file(&cfg, false, 0);
             } else {
-                let eno = std::fs::metadata(&cfg).err().and_then(|e| e.raw_os_error()).unwrap_or(2);
-                errors.errno_msg(MsgType::Warning, "RealFileExists", format!("Unable to read {}", cfg), eno);
+                let eno = std::fs::metadata(&cfg)
+                    .err()
+                    .and_then(|e| e.raw_os_error())
+                    .unwrap_or(2);
+                errors.errno_msg(
+                    MsgType::Warning,
+                    "RealFileExists",
+                    format!("Unable to read {}", cfg),
+                    eno,
+                );
             }
         }
     }
 
     let parts = config.find_dir("Dir::Etc::parts", "/dev/null");
     if dir_exists(&parts) {
-        let mut p = ConfigParser { config, errors, fname: String::new() };
+        let mut p = ConfigParser {
+            config,
+            errors,
+            fname: String::new(),
+        };
         p.read_config_dir(&parts, false, 0);
     } else if !parts.ends_with("/dev/null") {
         let trimmed = parts.trim_end_matches('/');
-        let eno = std::fs::metadata(trimmed).err().and_then(|e| e.raw_os_error()).unwrap_or(2);
-        errors.errno_msg(MsgType::Warning, "DirectoryExists", format!("Unable to read {}", trimmed), eno);
+        let eno = std::fs::metadata(trimmed)
+            .err()
+            .and_then(|e| e.raw_os_error())
+            .unwrap_or(2);
+        errors.errno_msg(
+            MsgType::Warning,
+            "DirectoryExists",
+            format!("Unable to read {}", trimmed),
+            eno,
+        );
     }
 
     let fname = config.find_file("Dir::Etc::main", "/dev/null");
     if real_file_exists(&fname) {
-        let mut p = ConfigParser { config, errors, fname: fname.clone() };
+        let mut p = ConfigParser {
+            config,
+            errors,
+            fname: fname.clone(),
+        };
         p.read_config_file(&fname, false, 0);
     }
 
@@ -2027,11 +2337,18 @@ fn dir_exists(p: &str) -> bool {
 fn binary_specific_config(config: &mut Config, argv0: &str) {
     let binary = fl_not_dir(argv0).to_string();
     if binary == "apt-cdrom" || binary == "apt-config" {
-        config.cnd_set("Binary::apt-cdrom::APT::Internal::OpProgress::EraseLines", "false");
+        config.cnd_set(
+            "Binary::apt-cdrom::APT::Internal::OpProgress::EraseLines",
+            "false",
+        );
     }
     config.set("Binary", &binary);
-    let no_color = std::env::var_os("NO_COLOR").is_none() && std::env::var_os("APT_NO_COLOR").is_none();
-    config.cnd_set("Version::1.2::APT::Color", if no_color { "true" } else { "false" });
+    let no_color =
+        std::env::var_os("NO_COLOR").is_none() && std::env::var_os("APT_NO_COLOR").is_none();
+    config.cnd_set(
+        "Version::1.2::APT::Color",
+        if no_color { "true" } else { "false" },
+    );
     config.cnd_set("Version::3.0::APT::Output-Version", "30");
     config.cnd_set("Version::1.1::APT::Cache::Show::Version", "2");
     config.cnd_set("Version::1.1::APT::Cache::AllVersions", "false");
@@ -2043,7 +2360,10 @@ fn binary_specific_config(config: &mut Config, argv0: &str) {
     config.cnd_set("Version::1.1::APT::Cmd::Show-Update-Stats", "true");
     config.cnd_set("Version::1.2::DPkg::Progress-Fancy", "true");
     config.cnd_set("Version::1.2::APT::Keep-Downloaded-Packages", "false");
-    config.cnd_set("Version::1.5::APT::Get::Update::InteractiveReleaseInfoChanges", "true");
+    config.cnd_set(
+        "Version::1.5::APT::Get::Update::InteractiveReleaseInfoChanges",
+        "true",
+    );
     config.cnd_set("Version::2.0::APT::Cmd::Pattern-Only", "true");
     config.cnd_set("Version::3.0::Pager", "true");
     config.cnd_set("Version::0.31::APT::Solver", "3.0");
@@ -2106,7 +2426,11 @@ fn init_version(config: &mut Config, errors: &mut Errors) -> bool {
         requested_version = requested.clone();
         let (pf, ps) = parse_cli_version(&requested_version).unwrap_or((0, Some(0)));
         let clean = format!("{}.{}", pf, ps.unwrap_or(0));
-        let supported = format!("{}.{}", pf, dv.0.saturating_sub(pf) * 10 + dv.1.unwrap_or(0));
+        let supported = format!(
+            "{}.{}",
+            pf,
+            dv.0.saturating_sub(pf) * 10 + dv.1.unwrap_or(0)
+        );
         if !cli_version_compatible(&clean, &supported) {
             errors.error(format!(
                 "Requested version {} is not supported in version {} ({} is)",
@@ -2126,26 +2450,24 @@ fn init_version(config: &mut Config, errors: &mut Errors) -> bool {
 }
 
 fn get_command(argv: &[String]) -> Option<String> {
-    let argc = argv.len();
-    for i in 1..argc {
-        if argv[i] == "--" {
-            for k in 1..i {
-                if argv[k] == "help" {
+    for (i, arg) in argv.iter().enumerate().skip(1) {
+        if arg == "--" {
+            for pre in argv.iter().take(i).skip(1) {
+                if pre == "help" {
                     return Some("help".to_string());
                 }
             }
-            let j = i + 1;
-            if j < argc && argv[j] == "help" {
+            if argv.get(i + 1).is_some_and(|a| a == "help") {
                 return Some("help".to_string());
             }
             return None;
         }
     }
-    for i in 1..argc {
-        if argv[i].starts_with('-') {
+    for arg in argv.iter().skip(1) {
+        if arg.starts_with('-') {
             continue;
         }
-        if argv[i] == "help" {
+        if arg == "help" {
             return Some("help".to_string());
         }
     }
@@ -2207,6 +2529,7 @@ pub fn run(argv: &[String]) -> i32 {
         }
     }
 
+    let had_errors = errors.pending;
     if config.find_b("APT::Audit", false) {
         errors.dump(MsgType::Audit, &config);
     } else if config.find_i("quiet", 0) > 0 {
@@ -2214,7 +2537,7 @@ pub fn run(argv: &[String]) -> i32 {
     } else {
         errors.dump(MsgType::Notice, &config);
     }
-    if errors.pending {
+    if had_errors {
         100
     } else {
         0

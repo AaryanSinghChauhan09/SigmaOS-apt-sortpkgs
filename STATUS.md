@@ -12,7 +12,7 @@
 - **Next Milestone:** Hardware and runtime integration
 - **Primary Language & Build:** `Rust` (`Cargo.toml`)
 - **Codebase Footprint:** 4 source file(s), 2204 non-empty LOC, 1 dedicated test file(s), Unit/Inline Tests: Yes
-- **Rust Safety Guard:** Missing `#![forbid(unsafe_code)]`
+- **Rust Safety Guard:** Enforces `#![forbid(unsafe_code)]`
 - **Cargo Crates:** `thiserror`
 - **CI Workflows:** `ci.yml`, `component-ci.yml`
 - **Git State:** Branch `main` · Remote `https://github.com/AaryanSinghChauhan09/SigmaOS-apt-sortpkgs.git` · Last Commit: `488b3ab (2026-12-09) chore: regenerate agent status` · Dirty Paths: 2
@@ -55,7 +55,7 @@ Architectural and reliability patterns inspired by mature open-source components
 
 ### 4.1 Immediate Actions (Stabilize & Verify)
 
-- [ ] Add `#![forbid(unsafe_code)]` to the crate root and verify `cargo clippy -- -D warnings` passes.
+- [x] Add `#![forbid(unsafe_code)]` to the crate root and verify `cargo clippy -- -D warnings` passes.
 - [ ] Deliver declared next milestone: Hardware and runtime integration.
 
 ### 4.2 Architecture & Feature Roadmap (Package Management, Build Systems & ISO/Installer)
