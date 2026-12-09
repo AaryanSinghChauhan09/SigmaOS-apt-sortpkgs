@@ -212,7 +212,7 @@ fn verrevcmp(a: &str, b: &str) -> std::cmp::Ordering {
 }
 
 /// Debian version comparison: `[epoch:]upstream[-revision]`.
-fn deb_version_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+pub fn deb_version_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     fn split_epoch(v: &str) -> (u64, &str) {
         match v.split_once(':') {
             Some((e, r)) => (e.parse().unwrap_or(0), r),
@@ -230,6 +230,10 @@ fn deb_version_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     ea.cmp(&eb).then_with(|| {
         let (ua, da) = split_rev(ra);
         let (ub, db) = split_rev(rb);
+        // dpkg treats an all-zero revision ("0", "00") as equal to an
+        // absent one — verrevcmp zero-strips digit runs before comparing.
+        let da = da.trim_start_matches('0');
+        let db = db.trim_start_matches('0');
         verrevcmp(ua, ub).then_with(|| verrevcmp(da, db))
     })
 }
