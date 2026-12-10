@@ -8,11 +8,11 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 - **Component:** SigmaOS-apt-sortpkgs
 - **Description:** Debian Packages-file deb822 stanza parser and deterministic sorter (apt-sortpkgs-inspired).
-- **Implementation:** Rust crate — 2 source file(s), ~2305 LOC
+- **Implementation:** Rust crate — 2 source file(s), ~2560 LOC
 - **Language:** rust · **Maturity:** Implemented
 - **Tests:** `tests/` present · **CI workflows:** 2
-- **Last commit:** docs: refresh AI-AGENT-STATUS.md (generated status, connections, agent rules) (2026-12-09)
-- **Working tree:** 1 uncommitted change(s)
+- **Last commit:** fix(apt-sortpkgs): complete hammerhead-title parity fixes, forbid(unsafe_code), clippy, and integration tests (2026-12-09)
+- **Working tree:** clean
 
 ## Connection status
 
