@@ -8,16 +8,16 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 - **Component:** SigmaOS-apt-sortpkgs
 - **Description:** Debian Packages-file deb822 stanza parser and deterministic sorter (apt-sortpkgs-inspired).
-- **Implementation:** Rust crate — 2 source file(s), ~2560 LOC
+- **Implementation:** Rust crate — 2 source file(s), ~3652 LOC
 - **Language:** rust · **Maturity:** Implemented
 - **Tests:** `tests/` present · **CI workflows:** 2
-- **Last commit:** fix(apt-sortpkgs): complete hammerhead-title parity fixes, forbid(unsafe_code), clippy, and integration tests (2026-12-09)
+- **Last commit:** feat(apt-sortpkgs): faithful port of apt 2.8.x apt-sortpkgs (2026-12-10)
 - **Working tree:** clean
 
 ## Connection status
 
 - **Origin:** https://github.com/AaryanSinghChauhan09/SigmaOS-apt-sortpkgs.git
-- **Unpushed commits:** 0
+- **Unpushed commits:** 1
 - **Registry:** declared in COMPONENTS.toml
 - **Interconnect:** `tools-sigmaos.sh` present
 - **Provides:** component
@@ -25,18 +25,8 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 ## AI agent rules for future development
 
-Inspired by: Debian apt
-- Study the named open-source counterpart(s) for interface,
-  edge-case, and packaging conventions; adopt what fits SigmaOS
-  identity and record deliberate divergences in the wiki.
-- Debian counterpart: follow Debian packaging and policy
-  conventions where applicable — maintainer-script ordering
-  (preinst/postinst/prerm/postrm), conffile handling,
-  menu/doc registration, and clean upgrade/downgrade paths.
-- apt family: honor `deb`/`deb-src` sources.list syntax
-  (incl. `[options]` and deb822 `.sources`), the
-  `/var/lib/apt/lists` index layout, `Acquire::<method>::*`
-  config keys, and InRelease/By-Hash verification semantics.
+SigmaOS engineering baseline: SigmaOS engineering conventions.
+
 Fleet-wide rules (apply to every change in this repo):
 
 - SigmaOS-native code and docs only — no upstream project references;
