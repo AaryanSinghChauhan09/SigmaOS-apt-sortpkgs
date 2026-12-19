@@ -14,7 +14,7 @@ Use this skill whenever modifying `SigmaOS-apt-sortpkgs` code, manifests, tests,
 - **Rust Safety Guard (`#![forbid(unsafe_code)]`):** Yes
 - **Provides:** `component`
 - **Depends On:** None declared
-- **Test Evidence:** Compiles and passes AAA unit tests
+- **Test Evidence:** Compiles and passes AAA unit tests; `tests/build-deb.sh` green — installs as `/usr/bin/sigmaos-apt-sortpkgs` (never `/usr/bin/apt-sortpkgs`, apt-utils collision)
 - **Next Milestone:** Hardware and runtime integration
 
 ## 2. Source of Truth
