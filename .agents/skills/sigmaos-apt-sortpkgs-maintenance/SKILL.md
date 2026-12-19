@@ -1,6 +1,6 @@
 ---
 name: sigmaos-apt-sortpkgs-maintenance
-description: Maintain SigmaOS-apt-sortpkgs (system): Debian Packages-file deb822 stanza parser and deterministic sorter (apt-sortpkgs-inspired).
+description: "Maintain SigmaOS-apt-sortpkgs (system): Debian Packages-file deb822 stanza parser and deterministic sorter (apt-sortpkgs-inspired)."
 ---
 
 # SigmaOS-apt-sortpkgs Maintenance & Parity Skill
