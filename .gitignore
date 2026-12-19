@@ -1,31 +1,5 @@
 # Rust
 /target/
+/dist/
 **/*.rs.bk
 Cargo.lock
-
-# IDE
-.idea/
-.vscode/
-*.swp
-*.swo
-*~
-
-# OS
-.DS_Store
-Thumbs.db
-
-# Build
-dist/
-build/
-*.o
-*.a
-*.so
-*.dylib
-*.dll
-
-# Logs
-*.log
-# SigmaOS .gitignore policy
-# *.md files (except README.md) are kept in GitHub Wikis, not main branch
-# This keeps repositories clean and follows the SigmaOS model
-
