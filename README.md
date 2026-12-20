@@ -1,26 +1,52 @@
 # SigmaOS-apt-sortpkgs
 
-No GitHub description is set; component scope remains unclassified.
+`apt-sortpkgs`-compatible Packages/Sources stanza sorter for SigmaOS — deterministic deb822 stanza ordering for index files.
 
 - **Category:** Package Management
 - **Engine:** package_manager
 - **Language:** Rust
 
-## Packaging
+## Usage
 
-`scripts/build-deb.sh` builds the binary with cargo and packs it as
-`sigmaos-apt-sortpkgs_<ver>_<arch>.deb` via `dpkg-deb` for the SigmaOS
-Debian overlay (`SigmaOS-pkgs-deb`, suite `trixie-sigmaos`). The binary
-installs as `/usr/bin/sigmaos-apt-sortpkgs` — deliberately **not**
-`/usr/bin/apt-sortpkgs` — so it cannot collide with `apt-utils`.
-`tests/build-deb.sh` verifies the package. Flags: `--debug`,
-`--output=DIR`, `--version=VER` (default `0.1.0-1` from `Cargo.toml`).
+```sh
+apt-sortpkgs [options] < Packages > sorted   # sort stanzas
+apt-sortpkgs -s|--source < Sources > sorted
+```
+
+Byte-oriented stdin→stdout filter (no unsafe code); `-s/--source` selects source-index ordering rules.
 
 ## Build & Test
 
 ```sh
 cargo build
 cargo test
+cargo clippy -- -D warnings
+cargo fmt --check
 ```
 
-Part of the SigmaOS multi-repository component ecosystem.
+Tests follow AAA pattern; where the component mirrors a standard Debian
+tool, output is verified byte-identical against the reference
+implementation.
+
+## Packaging
+
+`scripts/build-deb.sh` builds the binary with cargo and packs it as
+`sigmaos-apt-sortpkgs_<ver>_<arch>.deb` via `dpkg-deb` for the SigmaOS Debian
+overlay (`SigmaOS-pkgs-deb`, suite `trixie-sigmaos`). The binary
+installs as `/usr/bin/sigmaos-apt-sortpkgs` — deliberately **not** the
+upstream archive name — so it cannot collide with the corresponding
+Debian package. `tests/build-deb.sh` verifies the package. Flags:
+`--debug`, `--output=DIR`, `--version=VER` (default `0.1.0-1` from
+`Cargo.toml`).
+
+## Debian-track readiness
+
+Ships as `sigmaos-apt-sortpkgs` in the `trixie-sigmaos` apt overlay — open
+release gates (signed publish, HTTPS hosting, installed-system
+verification) are tracked in `STATUS.md` "Debian-track readiness".
+
+## See Also
+
+- [SigmaOS-pkgs-deb](https://github.com/AaryanSinghChauhan09/SigmaOS-pkgs-deb) — overlay publish pipeline
+- [SigmaOS-apt](https://github.com/AaryanSinghChauhan09/SigmaOS-apt) — apt front-end
+- [SigmaOS-dpkg](https://github.com/AaryanSinghChauhan09/SigmaOS-dpkg) — dpkg core
