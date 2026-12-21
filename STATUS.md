@@ -85,7 +85,6 @@ systems:
    current as Debian point releases land; bump `COMPONENT.toml`
    `next_milestone` when a gate flips.
 
-
 <!-- sigmaos-whats-next:begin -->
 
 ## What's next
