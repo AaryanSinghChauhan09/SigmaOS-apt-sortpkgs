@@ -7,7 +7,7 @@ description = "Debian Packages-file deb822 stanza parser and deterministic sorte
 upstream = []
 
 [contract]
-provides = ["component"]
+provides = ["apt-sortpkgs", "sigmaos-apt-sortpkgs"]
 depends_on = []
 
 [maturity]
