@@ -4,7 +4,7 @@ Debian Packages-file deb822 stanza parser and deterministic sorter (apt-sortpkgs
 
 ## Component contract
 
-- **Provides:** component
+- **Provides:** `apt-sortpkgs`, `sigmaos-apt-sortpkgs`
 - **Maturity:** Implemented
 - **Language:** rust
 
