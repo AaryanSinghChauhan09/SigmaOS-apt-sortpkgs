@@ -2,7 +2,7 @@
 name = "apt-sortpkgs"
 version = "0.1.0"
 edition = "2021"
-description = "SigmaOS SigmaOS-apt-sortpkgs component - SigmaOS-native component"
+description = "Debian Packages-file deb822 stanza parser and deterministic sorter (apt-sortpkgs-inspired)."
 license = "GPL-3.0-or-later"
 repository = "https://github.com/AaryanSinghChauhan09/SigmaOS-apt-sortpkgs"
 
