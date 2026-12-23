@@ -91,9 +91,9 @@ systems:
 
 - **Declared maturity:** `Implemented`
 - **Next milestone:** Hardware and runtime integration
-- **Test evidence:** cargo test; tests/build-deb.sh: dpkg-deb pack + --help; **differential sweep 84/84** vs `apt-sortpkgs 2.8.4` — all 42 system `Packages` indices byte-identical in both binary and `-s` source mode (stdout+stderr+rc), plus edge cases (missing fields, CRLF rejection, empty Package, stdin `-`, multi-file, `-c`/`-o` passthrough, error paths rc=100)
+- **Test evidence:** Compiles and passes AAA unit tests; tests/build-deb.sh: dpkg-deb pack + --help
 - Declared next milestone: Hardware and runtime integration
-- Differential parity vs the reference is verified; remaining work is wiring the component into the ISO image / dependent suites and re-running the sweep on apt point releases.
+- Harden edge cases, extend differential tests against the reference behavior, and wire the component into the ISO image / dependent suites.
 - Agent entry points: `AGENTS.md` (rules), `STATUS.md` (current state + fleet connections), `COMPONENT.toml` (contract), `wiki/` (full docs).
 
 <!-- sigmaos-whats-next:end -->

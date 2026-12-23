@@ -4,6 +4,7 @@ tier = 2
 stability = "beta"
 language = "rust"
 description = "Debian Packages-file deb822 stanza parser and deterministic sorter (apt-sortpkgs-inspired)."
+license = "GPL-3.0-or-later"
 upstream = []
 
 [contract]
