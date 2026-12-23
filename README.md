@@ -48,7 +48,10 @@ verification) are tracked in `STATUS.md` "Debian-track readiness".
 ## What's next
 
 - Declared next milestone: Hardware and runtime integration
-- Harden edge cases, extend differential tests against the reference behavior, and wire the component into the ISO image / dependent suites.
+- Differential parity vs the reference `apt-sortpkgs` is verified
+  (84/84 real `Packages` indices byte-identical, both sort modes);
+  remaining work is ISO/dependent-suite wiring and re-verification on
+  apt point releases.
 - Agent entry points: `AGENTS.md` (rules), `STATUS.md` (current state + fleet connections), `COMPONENT.toml` (contract), `wiki/` (full docs).
 
 ## See Also

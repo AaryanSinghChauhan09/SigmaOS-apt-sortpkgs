@@ -25,10 +25,10 @@ Use this skill whenever modifying `SigmaOS-apt-sortpkgs` code, tests, manifests,
 
 ## 2. Current Status
 
-- **Working State:** Implemented — apt-sortpkgs CLI/library present; faithful-port audit pending
+- **Working State:** Implemented — apt-sortpkgs CLI/library present; differential-verified vs apt 2.8.4
 - **Maturity:** Functional; pre-parity-audit
-- **Test Evidence:** 6 cargo tests; differential parity vs installed apt reference tooling not yet audited (tracked in wiki REMAINING_WORK.md)
-- **Next Milestone:** Audit/differential-verify against the installed apt-family reference, then port gaps
+- **Test Evidence:** cargo tests + tests/build-deb.sh; differential sweep 84/84 byte-identical vs apt-sortpkgs 2.8.4 (all system Packages indices, binary + -s modes, edge/error cases)
+- **Next Milestone:** Wire into ISO/dependent suites; re-run differential sweep on apt point releases
 - **CI Workflows:** .github/workflows/ci.yml
 - **Git State:** `main` @ 516b57d clean, pushed
 
